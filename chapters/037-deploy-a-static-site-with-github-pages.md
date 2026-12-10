@@ -8,7 +8,7 @@ Prepare a static site artifact, allow a workflow to deploy it to GitHub Pages, a
 
 A static site generator transforms source files into HTML, CSS, JavaScript, and assets. The workflow builds those files into a directory, uploads the directory as a Pages artifact, and deploys that artifact. The repository's Pages settings must be configured to use GitHub Actions.
 
-The generated output folder depends on your tool: it might be `dist`, `build`, or `public`. Confirm it exists and contains an `index.html) file before upload.
+The generated output folder depends on your tool: it might be `dist`, `build`, or `public`. Confirm it exists and contains an `index.html` file before upload.
 
 ## Typical workflow stages
 
@@ -98,4 +98,3 @@ Take a static site that builds into `dist`. Adapt GitHub's official Pages workfl
 
 - [GitHub Pages: using custom workflows](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
 - [Configuring a publishing source](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
-

@@ -2,72 +2,104 @@
 
 ## Learning goals
 
-Limit overlapping workflow runs, cancel outdated checks when safe, serialize deployments, and avoid canceling important production work accidentally.
+After this chapter, you can explain concurrency groups, cancel outdated checks safely, and serialize deployments that must not overlap.
 
-## What is concurrency?
+## What concurrency controls
 
-Concurrency controls how many runs with a matching group may run at once. It can stop several commits from launching duplicate work or prevent two deployments from racing against each other.
+Each workflow run is a separate execution. When many commits arrive quickly, several runs may do the same expensive work. A concurrency group names runs that should coordinate. GitHub allows one run in that group at a time and can keep a pending run; `cancel-in-progress` tells it whether to stop the active run when a newer one arrives.
 
-A concurrency group can be defined at workflow or job level. For pull request checks, a group based on workflow and branch can cancel an older run when a newer commit arrives:
+Choose the group carefully. A pull request's branch is usually a good key for CI. A production deployment may need one shared group for the production environment so that two branches cannot deploy simultaneously.
+
+## Cancel older pull request checks
 
 ~~~yaml
+name: Pull request checks
+
+on:
+  pull_request:
+    branches: [main]
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
-~~~
 
-This may save runner time when only the newest branch result matters. It is not suitable for every workflow.
-
-## Serialize deployments
-
-For production deployment, use a stable group and avoid canceling an active release unless you have designed safe interruption behavior:
-
-~~~yaml
 jobs:
-  deploy:
-    concurrency:
-      group: production-deploy
-      cancel-in-progress: false
+  check:
     runs-on: ubuntu-latest
     steps:
-      - run: echo "Deploy using a protected environment"
+      - run: echo "Run tests for this change"
 ~~~
 
-A concurrency group helps control simultaneous runs, but it does not replace environment approvals, deployment branch restrictions, or application-level locks. Decide what should happen to pending runs when a newer one arrives, and test the behavior.
+If a contributor pushes another commit to the same pull request, the older check is usually no longer useful, so it can be canceled. Including the workflow name avoids unrelated workflows sharing a group. Using the pull request number keeps the group stable for that PR.
 
-## Choose a useful group key
+For a workflow that should never cancel an active run, set `cancel-in-progress: false`. Concurrency still prevents simultaneous runs in the group, but a newer run waits instead of interrupting the active one.
 
-If the group is too broad, unrelated branches can block each other. If it is too narrow, duplicate runs can overlap. Include the workflow and ref where that matches the purpose. For a shared production target, a stable group name can prevent two branches from deploying at the same time.
+## Serialize production deployments
 
-Concurrency group names should avoid collisions between workflows that should remain independent. Understand whether you define the setting at workflow or job level and which runs it affects.
+~~~yaml
+name: Deploy production
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment: production
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Deploy the approved release"
+~~~
+
+The fixed group makes production deployments from this workflow wait for one another. A fixed group is appropriate when the protected resource is shared. If you include a branch name, two branches might deploy concurrently and defeat the goal.
+
+## Scope and practical choices
+
+- Put concurrency at workflow level when all jobs in a run should share the same policy.
+- Put it on a job when only one job, such as deployment, must be serialized.
+- Cancel CI runs that are safely superseded; avoid canceling database migrations or partially completed releases without a recovery plan.
+- Concurrency is not a queueing system for every commit. Design workflows so the newest useful change receives attention.
+- Test the group expression with pull requests and branch pushes. Similar group names coordinate runs.
+
+## Common mistakes
+
+1. **Canceling important work:** a deployment can be left halfway through. Use `false` for jobs that need to finish, and add safe retry/rollback behavior.
+2. **Grouping all CI together:** one shared constant can cancel or block unrelated branches. Add a branch or PR identity to CI groups.
+3. **Using a unique value everywhere:** if every run has a unique group, no runs coordinate.
+4. **Assuming concurrency means exactly-once deployment:** retries and external failures still happen. Make deployment steps idempotent when possible.
 
 ## Exercises
 
-1. What problem can concurrency solve?
-2. Why might cancel-in-progress be appropriate for pull request tests?
-3. Why might cancel-in-progress be dangerous for a production deployment?
-4. What happens if a group key is too broad?
-5. Does concurrency replace environment protection?
+1. A PR gets three commits in two minutes. Which checks should normally remain active?
+2. Two workflow files deploy to the same production site. What shared group should they use?
+3. Should a database migration cancel when a newer commit arrives? Explain the operational risk.
+4. Why does a concurrency group containing the run ID fail to combine runs?
 
 ## Challenge
 
-Configure pull request checks so a new commit can cancel older checks for the same branch. Configure production deployment so only one deploy runs at a time and an active deployment is not automatically canceled. Explain both group choices.
-
-### Sample solution
-
-Use a group containing workflow and ref for checks with cancel-in-progress enabled. Use one stable production group for deployment and disable automatic cancellation. Add a protected production environment and ensure the deploy job only runs after validation.
+Add a concurrency policy to a PR workflow that cancels stale checks for the same PR but lets checks for different PRs run independently. Then add a separate fixed group to a production deployment job and prevent cancellation of an active deployment.
 
 ## Answers
 
-1. It limits overlapping runs that could waste resources or race against a shared target.
-2. Older checks are no longer useful once a newer commit exists.
-3. It could interrupt a release while resources are only partly updated.
-4. Unrelated work may block or cancel each other.
-5. No. Concurrency controls run overlap; environment rules control deployment access and approval.
-6. Choose the group based on the resource being protected and the consequences of cancellation.
+1. Normally keep the newest commit's check; older checks for the same PR are superseded. Checks for other PRs remain independent.
+2. Choose a shared name such as `production-deploy` for both workflows/jobs that target the same production resource.
+3. Usually do not cancel it automatically. An interrupted migration may leave the database in an unknown intermediate state; use a controlled migration and recovery strategy.
+4. Every run ID differs, so each run is placed in a different group and cannot coordinate with another run.
+
+One possible PR configuration is:
+
+~~~yaml
+concurrency:
+  group: \${{ github.workflow }}-pr-\${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+~~~
+
+For production, use a job-level `concurrency` with `group: production-deploy` and `cancel-in-progress: false`.
 
 ## Further reading
 
-- [GitHub Docs: Control workflow concurrency](https://docs.github.com/en/actions/using-jobs/using-concurrency)
-- [GitHub Docs: Concurrency syntax](https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions#concurrency)
-- [GitHub Docs: Deployment environments](https://docs.github.com/en/actions/concepts/workflows-and-actions/deployment-environments)
+- [Control workflow concurrency](https://docs.github.com/en/actions/using-jobs/using-concurrency)
+- [Workflow syntax: concurrency](https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions#concurrency)
